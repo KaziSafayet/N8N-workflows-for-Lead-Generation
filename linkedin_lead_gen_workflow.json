@@ -1,0 +1,797 @@
+{
+  "name": "Linkedin Posting - B2B Lead Gen Engine",
+  "nodes": [
+    {
+      "id": "71aa9cbc-dc0f-44c5-8f8e-7155ddb4ec99",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [
+        100,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "d5f755ef-2c18-4a8c-bae2-6cb07accf54d",
+      "name": "Get RSS Feeds",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        200
+      ],
+      "parameters": {
+        "jsCode": "return [\n  { json: { url: \"https://blog.n8n.io/\" } },\n  { json: { url: \"https://www.make.com/en/blog\" } },\n  { json: { url: \"https://www.ability.ai/blog\" } },\n  { json: { url: \"https://www.intercom.com/blog/category/ai-ml/\" } },\n  { json: { url: \"https://www.kognitos.com/blog/\" } },\n  { json: { url: \"https://www.automate.org/ai/blogs\" } },\n  { json: { url: \"https://zapier.com/blog/ai-automation/\" } },\n  { json: { url: \"https://n8n.io/workflows/categories/ai/\" } },\n  { json: { url: \"https://www.domo.com/blog/what-is-ai-automation-a-guide-for-data-teams-building-smarter-workflows\" } },\n  { json: { url: \"https://www.activepieces.com/blog/ai-automation-guide\" } }\n];"
+      }
+    },
+    {
+      "id": "afcb5fb6-e14b-435c-9673-621b5ad9db46",
+      "name": "RSS Feed Read",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [
+        500,
+        200
+      ],
+      "parameters": {
+        "url": "={{ $json.url }}"
+      }
+    },
+    {
+      "id": "e432893a-6685-4dce-b102-0d21d70cde45",
+      "name": "Filter Recent & Deduplicate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Filter items published in the last 24 hours, and deduplicate by title\nconst oneDayMs = 24 * 60 * 60 * 1000;\nconst now = new Date().getTime();\nconst seen = new Set();\nconst uniqueRecent = [];\n\nfor (const item of $input.all()) {\n  const data = item.json;\n  const pubDateStr = data.isoDate || data.pubDate || data.date;\n  if (!pubDateStr) continue;\n  \n  const pubTime = new Date(pubDateStr).getTime();\n  const ageHours = (now - pubTime) / (1000 * 60 * 60);\n  \n  // Check if recent (within 24 hours) and not a duplicate\n  if (ageHours <= 24 && !seen.has(data.title)) {\n    seen.add(data.title);\n    uniqueRecent.push({ json: data });\n  }\n}\nreturn uniqueRecent;"
+      }
+    },
+    {
+      "id": "e639e372-1213-49fd-9726-88d0a047246b",
+      "name": "Trend Scoring Agent",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [
+        900,
+        200
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "You are an expert Trend Analyst for an AI Automation & Data Analytics Agency.\nAnalyze the following news item and calculate a Trend Score (0 to 100).\nUse these metrics:\n1. Mention Frequency (Weight 30%): How popular is this topic right now?\n2. Growth Rate (Weight 30%): Is it a rapidly expanding trend?\n3. Audience Relevance (Weight 30%): How relevant is this to operations managers, CEOs, and business owners looking for AI, Power BI, or Data Automation?\n4. Competition Level (Weight 10%): Is it too saturated? (Saturated = lower score, unique/untapped = higher score)\n\nFormula:\nTrend Score = (Mentions * 0.3) + (Growth * 0.3) + (Relevance * 0.3) + (Competition * 0.1)\n\nYou MUST return a raw JSON object with the following structure. Do NOT include markdown code blocks, backticks, or any conversational text.\n{\n  \"title\": \"Title of article\",\n  \"url\": \"URL of article\",\n  \"trend_score\": 85,\n  \"mentions_score\": 80,\n  \"growth_score\": 90,\n  \"relevance_score\": 90,\n  \"competition_score\": 70,\n  \"justification\": \"Detailed explanation of the score and how it relates to AI automation/data analytics.\"\n}\n\n---\nInput Article:\nTitle: {{ $json.title }}\nSnippet: {{ $json.contentSnippet || $json.content || \"\" }}\nURL: {{ $json.link }}"
+      }
+    },
+    {
+      "id": "04291d21-cdf2-4aaa-8b3e-3ea9c3334657",
+      "name": "Trend Scoring Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        900,
+        380
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "placeholder-gemini-id"
+        }
+      },
+      "parameters": {
+        "modelName": "gemini-1.5-flash",
+        "options": {
+          "temperature": 0.7
+        }
+      }
+    },
+    {
+      "id": "9f332e48-b8a1-4be5-a602-1255f93c799b",
+      "name": "Parse & Filter Trend Score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const results = [];\nfor (const item of $input.all()) {\n  let content = item.json.text || item.json.output || \"\";\n  if (!content) continue;\n  \n  // Clean up markdown block\n  content = content.replace(/```json/g, \"\").replace(/```/g, \"\").trim();\n  \n  try {\n    const parsed = JSON.parse(content);\n    if (parsed.trend_score >= 75) {\n      results.push({ json: parsed });\n    }\n  } catch (e) {\n    console.error(\"Failed to parse JSON from AI: \", e);\n  }\n}\nreturn results;"
+      }
+    },
+    {
+      "id": "684ad1d5-e0e6-419f-8944-1edc19633d7a",
+      "name": "Audience Pain Point Mapper",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [
+        1300,
+        200
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "You are an Audience Intelligence Expert for a B2B AI Automation & Data Analytics Agency.\nGiven a trend, map out specific pain points it creates for our target client personas:\n1. CEOs (concerned with high-level ROI, efficiency, market share, scaling)\n2. Operations/Logistics Managers (concerned with bottlenecks, manual spreadsheet errors, manual labor, real-time tracking, dispatching delays)\n3. Data Analysts / CFOs (concerned with report generation speed, database syncs, single source of truth, Power BI dashboards)\n\nReturn a raw JSON object with this structure. Do NOT include markdown code blocks, backticks, or any conversational text.\n{\n  \"trend_title\": \"...\",\n  \"trend_score\": 85,\n  \"url\": \"...\",\n  \"justification\": \"...\",\n  \"pain_points\": {\n    \"ceos\": \"...\",\n    \"ops_managers\": \"...\",\n    \"data_analysts\": \"...\"\n  }\n}\n\n---\nTrend Topic: {{ $json.title }}\nJustification: {{ $json.justification }}"
+      }
+    },
+    {
+      "id": "d1b161ae-b2b4-4849-8116-a77acfa21832",
+      "name": "Audience Pain Point Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        1300,
+        380
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "placeholder-gemini-id"
+        }
+      },
+      "parameters": {
+        "modelName": "gemini-1.5-flash",
+        "options": {
+          "temperature": 0.7
+        }
+      }
+    },
+    {
+      "id": "3bcb36b5-310a-442d-855d-6b779da09b24",
+      "name": "Clean Pain Points JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const results = [];\nfor (const item of $input.all()) {\n  let content = item.json.text || item.json.output || \"\";\n  if (!content) continue;\n  content = content.replace(/```json/g, \"\").replace(/```/g, \"\").trim();\n  try {\n    const parsed = JSON.parse(content);\n    results.push({ json: parsed });\n  } catch (e) {\n    console.error(e);\n  }\n}\nreturn results;"
+      }
+    },
+    {
+      "id": "d8e74b07-57ef-469e-ad12-0a96bdac0f32",
+      "name": "Content Strategy Agent",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [
+        1700,
+        200
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "You are a LinkedIn Growth Strategist for an agency selling Automation, Power BI, and Data Analytics.\nBased on the trend and its audience pain points, select the optimal LinkedIn content type.\nChoose one of the following:\n1. Contrarian opinion (challenging standard practices, e.g., why manual spreadsheets are killing logistics)\n2. Industry prediction (predicting how AI will shape operations)\n3. Myth busting (debunking AI or automation myths)\n4. Case study / Success story (a hypothetical or generalized success flow)\n5. Failure story (what happens when systems are not integrated)\n6. Practical Framework (step-by-step how to automate a process)\n7. Data insight (analyzing reports/data visually)\n\nReturn a raw JSON object. Do NOT include markdown code blocks, backticks, or any conversational text.\n{\n  \"selected_strategy\": \"...\",\n  \"strategy_reasoning\": \"...\",\n  \"hook_ideas\": [\"Hook 1\", \"Hook 2\", \"Hook 3\"]\n}\n\n---\nTrend: {{ $json.trend_title }}\nCEO Pain: {{ $json.pain_points.ceos }}\nOps Manager Pain: {{ $json.pain_points.ops_managers }}\nData Analyst Pain: {{ $json.pain_points.data_analysts }}"
+      }
+    },
+    {
+      "id": "ad62bdec-0b6f-47db-ac54-d88dcb7bbfc9",
+      "name": "Content Strategy Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        1700,
+        380
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "placeholder-gemini-id"
+        }
+      },
+      "parameters": {
+        "modelName": "gemini-1.5-flash",
+        "options": {
+          "temperature": 0.7
+        }
+      }
+    },
+    {
+      "id": "3d746b2a-1567-4ba5-829f-89524c81dcac",
+      "name": "Clean Content Strategy JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1900,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const results = [];\nconst strategyItems = $input.all();\nconst painPointsItems = $node[\"Clean Pain Points JSON\"].all();\n\nfor (let i = 0; i < strategyItems.length; i++) {\n  let content = strategyItems[i].json.text || strategyItems[i].json.output || \"\";\n  content = content.replace(/```json/g, \"\").replace(/```/g, \"\").trim();\n  try {\n    const parsedStrategy = JSON.parse(content);\n    const painPoints = painPointsItems[i]?.json || {};\n    results.push({\n      json: {\n        ...painPoints,\n        strategy: parsedStrategy\n      }\n    });\n  } catch (e) {\n    console.error(e);\n  }\n}\nreturn results;"
+      }
+    },
+    {
+      "id": "09ded769-36ca-4429-b9eb-ac2c989cdd8d",
+      "name": "Multi-Post Generator",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [
+        2100,
+        200
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "You are an Elite LinkedIn Ghostwriter.\nGenerate THREE distinct versions of a LinkedIn post based on the selected strategy and pain points:\n- Version A: Thought Leadership (authoritative, high-level, ROI-focused for CEOs)\n- Version B: Contrarian (provocative, challenges standard norms, e.g. \"Stop using spreadsheets\")\n- Version C: Story-based / Case Study (narrative hook, middle struggle, automated solution, ROI result)\n\nGuidelines:\n- Use high-impact formatting (short paragraphs, bold text sparingly, bullet points, clean spacing).\n- Sound like a human. Avoid AI fluff words like \"delve\", \"testament\", \"tapestry\", \"landscape\", \"in today's digital era\".\n- Include specific metrics and business impacts (e.g. \"saved 15 hours/week\", \"reduced error rate to 0%\").\n\nReturn a raw JSON object containing the drafts. Do NOT include markdown code blocks, backticks, or any conversational text.\n{\n  \"version_a\": \"Post text for Version A\",\n  \"version_b\": \"Post text for Version B\",\n  \"version_c\": \"Post text for Version C\"\n}\n\n---\nTrend: {{ $json.trend_title }}\nStrategy: {{ $json.strategy.selected_strategy }}\nTarget Pain Points:\n- CEOs: {{ $json.pain_points.ceos }}\n- Ops Managers: {{ $json.pain_points.ops_managers }}\n- Data Analysts: {{ $json.pain_points.data_analysts }}"
+      }
+    },
+    {
+      "id": "da42ed7a-d6f3-4b7a-9a71-e4b06f42f88e",
+      "name": "Multi-Post Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        2100,
+        380
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "placeholder-gemini-id"
+        }
+      },
+      "parameters": {
+        "modelName": "gemini-1.5-pro",
+        "options": {
+          "temperature": 0.8
+        }
+      }
+    },
+    {
+      "id": "6807a743-4d97-41a9-b92d-09f835a642f2",
+      "name": "Clean Multi-Post JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2300,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const results = [];\nconst draftsItems = $input.all();\nconst prevItems = $node[\"Clean Content Strategy JSON\"].all();\n\nfor (let i = 0; i < draftsItems.length; i++) {\n  let content = draftsItems[i].json.text || draftsItems[i].json.output || \"\";\n  content = content.replace(/```json/g, \"\").replace(/```/g, \"\").trim();\n  try {\n    const parsedDrafts = JSON.parse(content);\n    const prev = prevItems[i]?.json || {};\n    results.push({\n      json: {\n        ...prev,\n        drafts: parsedDrafts\n      }\n    });\n  } catch (e) {\n    console.error(e);\n  }\n}\nreturn results;"
+      }
+    },
+    {
+      "id": "97c634df-9344-4fe6-a6b6-721de2ac1fcf",
+      "name": "Engagement Prediction & CTA",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [
+        2500,
+        200
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "You are a LinkedIn Analytics & Conversion Optimization Specialist.\nReview the three drafted LinkedIn posts and rate each of them from 1 to 10 on the following metrics:\n1. Curiosity (Does the hook force a click on 'see more'?)\n2. Authority (Does it establish deep expertise in AI Automation or Power BI?)\n3. Emotional Trigger (Does it speak to operational frustration, loss, or triumph?)\n4. Shareability (Would a reader want to share this with their network?)\n5. Lead Gen Potential (Does it lend itself to a lead magnet?)\n\nSelect a specific, high-converting Lead Magnet CTA for each version:\n- A lead magnet CTA should NOT be generic (e.g., \"What are your thoughts?\").\n- It should offer high value: e.g., 'Comment \"AUTOMATE\" and I will send the Logistics Flow Blueprint.' or 'DM me \"DASHBOARD\" for the Power BI Logistics Template.'\n\nReturn a raw JSON object containing the scores and optimized posts with CTAs appended. Do NOT include markdown code blocks, backticks, or any conversational text.\n{\n  \"scoring\": {\n    \"version_a\": { \"curiosity\": 8, \"authority\": 9, \"emotion\": 7, \"shareability\": 8, \"lead_gen\": 8, \"total_score\": 40 },\n    \"version_b\": { \"curiosity\": 9, \"authority\": 8, \"emotion\": 9, \"shareability\": 8, \"lead_gen\": 7, \"total_score\": 41 },\n    \"version_c\": { \"curiosity\": 8, \"authority\": 8, \"emotion\": 8, \"shareability\": 9, \"lead_gen\": 9, \"total_score\": 42 }\n  },\n  \"final_posts\": {\n    \"version_a\": \"Post text with CTA appended...\",\n    \"version_b\": \"Post text with CTA appended...\",\n    \"version_c\": \"Post text with CTA appended...\"\n  },\n  \"visual_generation_prompts\": {\n    \"version_a\": \"Description of infographic or chart to create\",\n    \"version_b\": \"Description of PDF carousel slide layouts\",\n    \"version_c\": \"Description of Power BI screenshot or architecture diagram to attach\"\n  }\n}\n\n---\nTrend: {{ $json.trend_title }}\nVersion A: {{ $json.drafts.version_a }}\nVersion B: {{ $json.drafts.version_b }}\nVersion C: {{ $json.drafts.version_c }}"
+      }
+    },
+    {
+      "id": "1a81c2d8-1271-4c79-8cdc-d1a82dab8a09",
+      "name": "Engagement Prediction Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        2500,
+        380
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "placeholder-gemini-id"
+        }
+      },
+      "parameters": {
+        "modelName": "gemini-1.5-flash",
+        "options": {
+          "temperature": 0.5
+        }
+      }
+    },
+    {
+      "id": "85ca5244-ee68-44c6-9b4f-093ec6cd62ae",
+      "name": "Best Post Selector & Filter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const results = [];\nconst predictItems = $input.all();\nconst prevItems = $node[\"Clean Multi-Post JSON\"].all();\n\nfor (let i = 0; i < predictItems.length; i++) {\n  let content = predictItems[i].json.text || predictItems[i].json.output || \"\";\n  content = content.replace(/```json/g, \"\").replace(/```/g, \"\").trim();\n  try {\n    const parsedPredict = JSON.parse(content);\n    const prev = prevItems[i]?.json || {};\n    \n    // Determine the best version\n    const scores = parsedPredict.scoring;\n    let bestVersion = \"version_a\";\n    let maxScore = scores.version_a.total_score;\n    \n    if (scores.version_b.total_score > maxScore) {\n      bestVersion = \"version_b\";\n      maxScore = scores.version_b.total_score;\n    }\n    if (scores.version_c.total_score > maxScore) {\n      bestVersion = \"version_c\";\n      maxScore = scores.version_c.total_score;\n    }\n    \n    // If score is above 40, push it\n    if (maxScore >= 40) {\n      results.push({\n        json: {\n          trend_title: prev.trend_title,\n          original_url: prev.url,\n          strategy: prev.strategy.selected_strategy,\n          selected_version: bestVersion,\n          score: maxScore,\n          post_content: parsedPredict.final_posts[bestVersion],\n          visual_prompt: parsedPredict.visual_generation_prompts[bestVersion],\n          justification: prev.justification,\n          created_at: new Date().toISOString(),\n          status: \"Pending Review\"\n        }\n      });\n    }\n  } catch (e) {\n    console.error(e);\n  }\n}\nreturn results;"
+      }
+    },
+    {
+      "id": "28944250-dbfa-4759-9bb5-8841b4a888fc",
+      "name": "Google Sheets Queue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [
+        2900,
+        200
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "placeholder-googlesheets-id"
+        }
+      },
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "mode": "list",
+          "value": "1TwQ7WGxYOZotODgDntpVmnXC8Vfo2kKknC4r3Gog4A4"
+        },
+        "sheetName": {
+          "mode": "list",
+          "value": "Drafts Queue"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        }
+      }
+    },
+    {
+      "id": "7d8c2796-3778-4596-ad13-e07020d0b997",
+      "name": "Feedback Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [
+        100,
+        600
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 10
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "0ac5e76c-c67c-4c8d-b206-8471f5b0eacc",
+      "name": "Read Published Posts",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [
+        300,
+        600
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "placeholder-googlesheets-id"
+        }
+      },
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "mode": "list",
+          "value": "1TwQ7WGxYOZotODgDntpVmnXC8Vfo2kKknC4r3Gog4A4"
+        },
+        "sheetName": {
+          "mode": "list",
+          "value": "Drafts Queue"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "key": "status",
+              "operator": "equal",
+              "value": "Published"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "700ea943-3df8-4636-b0c7-49291d4a7b0f",
+      "name": "LinkedIn Get Post Stats",
+      "type": "n8n-nodes-base.linkedIn",
+      "typeVersion": 1,
+      "position": [
+        500,
+        600
+      ],
+      "credentials": {
+        "linkedInOAuth2Api": {
+          "id": "placeholder-linkedin-id"
+        }
+      },
+      "parameters": {
+        "resource": "share",
+        "operation": "get",
+        "shareId": "={{ $json.share_id }}"
+      }
+    },
+    {
+      "id": "8c7c7f53-27c6-42ca-b140-1e02db4cd0c1",
+      "name": "Update Feedback Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [
+        700,
+        600
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "placeholder-googlesheets-id"
+        }
+      },
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "mode": "list",
+          "value": "1TwQ7WGxYOZotODgDntpVmnXC8Vfo2kKknC4r3Gog4A4"
+        },
+        "sheetName": {
+          "mode": "list",
+          "value": "Feedback"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "trend_title": "={{ $node[\"Read Published Posts\"].json.trend_title }}",
+            "post_content": "={{ $node[\"Read Published Posts\"].json.post_content }}",
+            "likes": "={{ $json.likes || 0 }}",
+            "comments": "={{ $json.comments || 0 }}",
+            "shares": "={{ $json.shares || 0 }}",
+            "impressions": "={{ $json.impressions || 0 }}",
+            "collected_at": "2026-06-23T17:16:43.919Z"
+          }
+        }
+      }
+    },
+    {
+      "id": "f6739473-083b-498a-a12b-7b081d72804e",
+      "name": "Gemini Strategy Optimizer",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [
+        900,
+        600
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "You are a LinkedIn Analytics & Growth Optimization Specialist.\nReview the analytics of the following published post and explain WHY it performed the way it did.\nProvide concrete recommendations for future content generation.\n\n---\nPost Content:\n{{ $node[\"Read Published Posts\"].json.post_content }}\n\nAnalytics:\n- Impressions: {{ $node[\"LinkedIn Get Post Stats\"].json.impressions || 0 }}\n- Likes: {{ $node[\"LinkedIn Get Post Stats\"].json.likes || 0 }}\n- Comments: {{ $node[\"LinkedIn Get Post Stats\"].json.comments || 0 }}\n- Shares: {{ $node[\"LinkedIn Get Post Stats\"].json.shares || 0 }}"
+      }
+    },
+    {
+      "id": "c2512f59-111d-42b9-851e-893f4771e44c",
+      "name": "Strategy Optimizer Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        900,
+        780
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "placeholder-gemini-id"
+        }
+      },
+      "parameters": {
+        "modelName": "gemini-1.5-flash",
+        "options": {
+          "temperature": 0.7
+        }
+      }
+    },
+    {
+      "id": "b7e2f6d2-4e04-4aeb-9829-9c945ec11979",
+      "name": "Google Sheets Insights",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [
+        1100,
+        600
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "placeholder-googlesheets-id"
+        }
+      },
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "mode": "list",
+          "value": "1TwQ7WGxYOZotODgDntpVmnXC8Vfo2kKknC4r3Gog4A4"
+        },
+        "sheetName": {
+          "mode": "list",
+          "value": "Strategy Insights"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "trend_title": "={{ $node[\"Read Published Posts\"].json.trend_title }}",
+            "impressions": "={{ $node[\"LinkedIn Get Post Stats\"].json.impressions || 0 }}",
+            "insights": "={{ $json.text || $json.output }}",
+            "created_at": "2026-06-23T17:16:43.920Z"
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get RSS Feeds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get RSS Feeds": {
+      "main": [
+        [
+          {
+            "node": "RSS Feed Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "RSS Feed Read": {
+      "main": [
+        [
+          {
+            "node": "Filter Recent & Deduplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Recent & Deduplicate": {
+      "main": [
+        [
+          {
+            "node": "Trend Scoring Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trend Scoring Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Trend Scoring Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trend Scoring Agent": {
+      "main": [
+        [
+          {
+            "node": "Parse & Filter Trend Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Filter Trend Score": {
+      "main": [
+        [
+          {
+            "node": "Audience Pain Point Mapper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audience Pain Point Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Audience Pain Point Mapper",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audience Pain Point Mapper": {
+      "main": [
+        [
+          {
+            "node": "Clean Pain Points JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean Pain Points JSON": {
+      "main": [
+        [
+          {
+            "node": "Content Strategy Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Content Strategy Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Content Strategy Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Content Strategy Agent": {
+      "main": [
+        [
+          {
+            "node": "Clean Content Strategy JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean Content Strategy JSON": {
+      "main": [
+        [
+          {
+            "node": "Multi-Post Generator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Multi-Post Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Multi-Post Generator",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Multi-Post Generator": {
+      "main": [
+        [
+          {
+            "node": "Clean Multi-Post JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean Multi-Post JSON": {
+      "main": [
+        [
+          {
+            "node": "Engagement Prediction & CTA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engagement Prediction Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Engagement Prediction & CTA",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engagement Prediction & CTA": {
+      "main": [
+        [
+          {
+            "node": "Best Post Selector & Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Best Post Selector & Filter": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Feedback Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Read Published Posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Published Posts": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn Get Post Stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn Get Post Stats": {
+      "main": [
+        [
+          {
+            "node": "Update Feedback Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Feedback Sheet": {
+      "main": [
+        [
+          {
+            "node": "Gemini Strategy Optimizer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Strategy Optimizer Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Gemini Strategy Optimizer",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Strategy Optimizer": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets Insights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
