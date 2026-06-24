@@ -22,22 +22,7 @@ This workflow implements the 12-layer audience intelligence architecture to attr
 
 ## 🛠️ System Architecture
 
-```mermaid
-graph TD
-    Trigger[Schedule Trigger] --> Feeds[RSS Feeds & Filtering]
-    Feeds --> ScoringChain[Trend Scoring Chain]
-    ScoringModel[Trend Scoring Model: gemini-1.5-flash] -.->|ai_languageModel| ScoringChain
-    ScoringChain --> Parse[Parse & Filter Trend Score]
-    Parse --> PainPointChain[Audience Pain Point Chain]
-    PainPointModel[Audience Pain Point Model: gemini-1.5-flash] -.->|ai_languageModel| PainPointChain
-    PainPointChain --> ContentStrategyChain[Content Strategy Chain]
-    StrategyModel[Content Strategy Model: gemini-1.5-flash] -.->|ai_languageModel| ContentStrategyChain
-    ContentStrategyChain --> PostGenChain[Multi-Post Ghostwriter Chain]
-    PostGenModel[Multi-Post Model: gemini-pro] -.->|ai_languageModel| PostGenChain
-    PostGenChain --> PredictorChain[Predictor & CTA Chain]
-    PredictorModel[Predictor Model: gemini-1.5-flash] -.->|ai_languageModel| PredictorChain
-    PredictorChain --> SheetsQueue[Google Sheets Queue]
-```
+![System Architecture](architecture.png)
 
 ---
 
